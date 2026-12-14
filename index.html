@@ -174,7 +174,7 @@ input{display:none}
 // 마지막에 연 피킹 파일을 이 휴대폰(이 주소)에 3개까지 기억한다. 다른 앱을 쓰다 돌아와 화면이 새로 고쳐져도 바로 다시 열리고, 체크는 원래 이 주소에 저장돼 있어 그대로 남는다.
 var LK='yhc_last_files';
 function lastList(){try{return JSON.parse(localStorage.getItem(LK)||'[]')||[];}catch(e){return [];}}
-function remember(name,html){var l=lastList().filter(function(x){return x.name!==name;});l.unshift({name:name,html:html,at:Date.now()});l=l.slice(0,3);
+function remember(name,html,link){var l=lastList().filter(function(x){return x.name!==name;});l.unshift({name:name,html:html,at:Date.now(),link:link||''});l=l.slice(0,3);
  while(l.length){try{localStorage.setItem(LK,JSON.stringify(l));return;}catch(e){l.pop();}}}
 function openHtml(name,html){
  // 피킹 파일 안에 '이전 체크 옮기기'를 넣는다(파일 자체 기능은 그대로).
@@ -196,6 +196,25 @@ document.getElementById('f').addEventListener('change',function(e){
 });
 // PC(YH)가 복사해 준 링크(#z=압축내용&n=파일이름)로 들어온 경우: 링크 안의 피킹 파일을 풀어서 바로 연다.
 // 내용은 주소의 # 뒤에만 있어서 인터넷(서버)으로 보내지지 않는다.
+// 짧은 링크(#s=번호.열쇠): PC(YH)가 잠가서 이 저장소 'drop' 가지에 올린 내용을 받아 이 휴대폰에서만 열쇠로 풀어 연다.
+function b64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
+function fromShort(hash){
+ var m=/^#s=([0-9a-z]{8}[A-Za-z0-9_-]{4})\.([A-Za-z0-9_-]{22})/.exec(hash||'');if(!m)return false;
+ var msg=document.getElementById('msg');msg.textContent='피킹 파일 받는 중…';
+ var fail=function(t){msg.textContent=t;};
+ if(!window.crypto||!crypto.subtle||typeof DecompressionStream!=='function'){fail('이 휴대폰 브라우저가 오래돼서 링크를 못 열어요. 파일로 보내 주세요.');return true;}
+ var raw='https://raw.githubusercontent.com/dudguszld1992-arch/yhcamera/drop/d/'+m[1];
+ var api='https://api.github.com/repos/dudguszld1992-arch/yhcamera/contents/d/'+m[1]+'?ref=drop';
+ fetch(raw,{cache:'no-store'}).then(function(r){if(r.ok)return r.arrayBuffer();return fetch(api,{headers:{Accept:'application/vnd.github.raw'}}).then(function(r2){if(!r2.ok)throw new Error('gone');return r2.arrayBuffer();});})
+ .then(function(buf){var u=new Uint8Array(buf);return crypto.subtle.importKey('raw',b64u(m[2]),'AES-GCM',false,['decrypt']).then(function(k){return crypto.subtle.decrypt({name:'AES-GCM',iv:u.slice(0,12)},k,u.slice(12));});})
+ .then(function(plain){return new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('deflate'))).text();})
+ .then(function(t){var o=JSON.parse(t);remember(o.n,o.h,m[1]);openHtml(o.n,o.h);})
+ .catch(function(e){
+  // 예전에 열어 둔 같은 링크면(3일 지나 지워졌어도) 이 휴대폰에 기억된 파일로 연다.
+  var l=lastList().filter(function(x){return x.link===m[1];})[0];if(l){openHtml(l.name,l.html);return;}
+  fail(e&&e.message==='gone'?'이 링크의 파일이 없어요(3일 지나 지워졌거나 아직 올라가는 중). PC에서 다시 저장해 새 링크를 보내 주세요.':'링크를 열지 못했어요. 인터넷 연결을 확인하거나, 링크 전체가 복사됐는지 확인해 주세요.');});
+ return true;
+}
 function fromLink(hash){
  var m=/^#z=([A-Za-z0-9_-]+)(?:&n=([^&]*))?/.exec(hash||'');if(!m)return false;
  var msg=document.getElementById('msg');msg.textContent='링크로 받은 피킹 파일 여는 중…';
@@ -212,7 +231,7 @@ function fromLink(hash){
  return true;
 }
 (function(){
- if(fromLink(location.hash))return;
+ if(fromShort(location.hash)||fromLink(location.hash))return;
  var l=lastList(),h=decodeURIComponent((location.hash||'').slice(1));
  // 피킹 화면을 보던 중 새로 고쳐진 경우(주소 끝에 파일 이름이 남아 있음): 그 파일을 바로 다시 연다.
  if(h){var hit=l.filter(function(x){return x.name===h;})[0];if(hit){document.getElementById('msg').textContent='보던 파일 다시 여는 중…';setTimeout(function(){openHtml(hit.name,hit.html);},0);return;}}
